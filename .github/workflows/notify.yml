@@ -1,0 +1,31 @@
+# Sends the 20:00 Israel-time notifications (answers opened, question waiting,
+# pill reminder). Two runs are scheduled so one lands just before 20:00 in both
+# summer and winter time; the script waits for 20:00 exactly and sends once.
+name: Evening notifications
+
+on:
+  schedule:
+    - cron: '40 16 * * *'
+    - cron: '40 17 * * *'
+  workflow_dispatch:
+    inputs:
+      test:
+        description: 'Send a test notification to everyone now'
+        type: boolean
+        default: true
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: node scripts/notify.mjs
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          NOTIFY_TEST: ${{ github.event_name == 'workflow_dispatch' && inputs.test && '1' || '0' }}

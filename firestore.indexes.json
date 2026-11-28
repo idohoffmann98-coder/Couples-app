@@ -1,0 +1,20 @@
+{
+  "indexes": [],
+  "fieldOverrides": [
+    {
+      "collectionGroup": "memories",
+      "fieldPath": "thumb",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "full",
+      "fieldPath": "image",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "answers",
+      "fieldPath": "text",
+      "indexes": []
+    }
+  ]
+}
