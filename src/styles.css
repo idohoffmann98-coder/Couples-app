@@ -71,6 +71,26 @@ body {
   z-index: 1;
 }
 
+/* Keep the page still: no sideways dragging, no pinch zoom, no rubber-band
+   bounce past the edges (iPhone). Only normal up/down scrolling remains. */
+html,
+body {
+  overscroll-behavior: none;
+  touch-action: pan-y;
+}
+
+body {
+  overflow-x: clip;
+}
+
+@media (pointer: coarse) {
+  input,
+  textarea,
+  select {
+    font-size: 16px !important; /* below 16px iPhone zooms the page on focus */
+  }
+}
+
 body.no-scroll {
   overflow: hidden;
 }
@@ -106,6 +126,8 @@ p {
   inset: 0;
   z-index: 0;
   overflow: hidden;
+  clip-path: inset(0);
+  contain: strict;
   pointer-events: none;
   background: var(--bg);
 }
