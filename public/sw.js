@@ -1,6 +1,6 @@
 // Service worker: offline app shell + push notifications.
-const CACHE = 'beynenu-v1';
-const SHELL = ['/', '/manifest.webmanifest', '/icons/icon.svg', '/icons/icon-192.png'];
+const CACHE = 'beynenu-v2';
+const SHELL = ['/', '/manifest.webmanifest', '/icons/favicon-64.png', '/icons/icon-192.png'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
