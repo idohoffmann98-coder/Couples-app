@@ -98,9 +98,7 @@
 1. בלשונית **Secrets ← New repository secret**:
    - שם: `FIREBASE_SERVICE_ACCOUNT`
    - ערך: **כל התוכן** של קובץ ה-JSON משלב 6 (פותחים אותו בעורך טקסט ומעתיקים הכל, כולל הסוגריים המסולסלים).
-2. בלשונית **Variables ← New repository variable**:
-   - שם: `VAPID_KEY`
-   - ערך: המפתח משלב 5.
+2. את מפתח ה-VAPID משלב 5 מכניסים לקובץ `.env` במאגר (שורת `VITE_FIREBASE_VAPID_KEY`). זה מפתח ציבורי ולא סוד.
 
 ### שלב 9: פריסה (Deploy)
 1. במאגר: **Actions ← Deploy ← Run workflow**. כל דחיפה לענף `main` מפעילה את זה גם אוטומטית.

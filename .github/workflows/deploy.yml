@@ -24,8 +24,6 @@ jobs:
       - run: npm ci
       - name: Build
         run: npm run build
-        env:
-          VITE_FIREBASE_VAPID_KEY: ${{ vars.VAPID_KEY }}
       - name: Deploy to Firebase
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
