@@ -98,6 +98,12 @@ export const IconTimeline = make(
     <path d="M11 7h9M11 17h9" />
   </>,
 );
+export const IconCalendar = make(
+  <>
+    <rect x="3.5" y="5" width="17" height="15.5" rx="2.5" />
+    <path d="M3.5 10h17M8 3v4M16 3v4" />
+  </>,
+);
 export const IconBell = make(
   <>
     <path d="M6 9a6 6 0 1 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9Z" />

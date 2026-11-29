@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { signOut } from '../firebase.js';
-import { setPillReminder } from '../data.js';
-import { enablePush, permission, pushAvailability, isIOS } from '../push.js';
+import { setPillReminder, setQuestionReminders } from '../data.js';
+import { enablePush, disablePush, registerToken, permission, pushAvailability, isIOS } from '../push.js';
 import Sheet from './Sheet.jsx';
-import { IconBell, IconPill } from './Icons.jsx';
+import { IconBell, IconPill, IconQuestion } from './Icons.jsx';
 
 function Toggle({ checked, onChange, disabled, label }) {
   return (
@@ -21,28 +21,48 @@ function Toggle({ checked, onChange, disabled, label }) {
   );
 }
 
+const PUSH_ERRORS = {
+  'permission-denied': 'ההתראות נחסמו. באייפון: הגדרות ← התראות ← בינינו ← לאפשר התראות. אחר כך לחזור לכאן.',
+  'permission-dismissed': 'לא אושרו התראות. אפשר לנסות שוב.',
+};
+
 export default function Settings({ user, profile, me, onClose }) {
   const [availability, setAvailability] = useState('');
-  const [perm, setPerm] = useState(permission());
+  // undefined = checking, true/false = notifications on this device
+  const [deviceOn, setDeviceOn] = useState(undefined);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
 
   useEffect(() => {
-    pushAvailability().then(setAvailability);
-  }, []);
+    pushAvailability().then(async (a) => {
+      setAvailability(a);
+      if (a !== 'ok') return setDeviceOn(false);
+      const token = await registerToken(user.uid).catch(() => null);
+      setDeviceOn(!!token);
+    });
+  }, [user.uid]);
 
-  const pushOn = perm === 'granted' && (profile?.fcmTokens?.length ?? 0) > 0;
-
-  const turnOnPush = async () => {
+  const toggleDevice = async (on) => {
     setBusy(true);
+    setError('');
     try {
-      await enablePush(user.uid);
-    } catch {
-      /* permission denied or token error */
+      if (on) {
+        await enablePush(user.uid);
+        setDeviceOn(true);
+      } else {
+        await disablePush(user.uid);
+        setDeviceOn(false);
+      }
+    } catch (e) {
+      const code = e?.code || e?.message || 'unknown';
+      setError(PUSH_ERRORS[code] || `ההפעלה לא הצליחה (${code}). אפשר לשלוח לי צילום מסך של ההודעה הזאת.`);
+      setDeviceOn(false);
     } finally {
-      setPerm(permission());
       setBusy(false);
     }
   };
+
+  const questionOn = profile?.questionReminders !== false;
 
   return (
     <Sheet title="הגדרות" onClose={onClose}>
@@ -50,15 +70,15 @@ export default function Settings({ user, profile, me, onClose }) {
         <div className="setting">
           <IconBell />
           <div className="setting-text">
-            <strong>התראות</strong>
-            <span className="muted small">בכל ערב ב-20:00: כשהתשובות נפתחות, או כשהשאלה עוד מחכה לך.</span>
+            <strong>התראות במכשיר הזה</strong>
+            <span className="muted small">המתג הראשי. כשהוא כבוי, לא מגיעה לכאן אף התראה.</span>
           </div>
           {availability === 'ok' && (
             <Toggle
-              label="התראות"
-              checked={pushOn}
-              disabled={busy || pushOn || perm === 'denied'}
-              onChange={turnOnPush}
+              label="התראות במכשיר הזה"
+              checked={!!deviceOn}
+              disabled={busy || deviceOn === undefined}
+              onChange={toggleDevice}
             />
           )}
         </div>
@@ -68,19 +88,25 @@ export default function Settings({ user, profile, me, onClose }) {
             למסך הבית״. אחר כך פותחים משם ומפעילים כאן.
           </p>
         )}
-        {availability === 'not-configured' && (
-          <p className="note">ההתראות עוד לא הוגדרו בפרויקט (חסר מפתח VAPID). ההוראות נמצאות ב-README.</p>
-        )}
+        {availability === 'not-configured' && <p className="note">ההתראות עוד לא הוגדרו בפרויקט.</p>}
         {availability === 'unsupported' && <p className="note">הדפדפן הזה לא תומך בהתראות.</p>}
-        {perm === 'denied' && availability === 'ok' && (
-          <p className="note">ההתראות חסומות בדפדפן. אפשר לאפשר אותן בהגדרות האתר ואז לחזור לכאן.</p>
-        )}
+        {availability === 'ok' && permission() === 'denied' && !error && <p className="note">{PUSH_ERRORS['permission-denied']}</p>}
+        {error && <p className="note error-note">{error}</p>}
+
+        <div className="setting">
+          <IconQuestion />
+          <div className="setting-text">
+            <strong>התראות על השאלה</strong>
+            <span className="muted small">ב-20:00: כשהתשובות נפתחות, או כשהשאלה עוד מחכה לך.</span>
+          </div>
+          <Toggle label="התראות על השאלה" checked={questionOn} onChange={(v) => setQuestionReminders(user.uid, v)} />
+        </div>
 
         <div className="setting">
           <IconPill />
           <div className="setting-text">
             <strong>תזכורת לגלולה</strong>
-            <span className="muted small">התראה אישית כל יום ב-20:00, רק במכשירים שלך.</span>
+            <span className="muted small">כל יום ב-20:00, רק אצלך.</span>
           </div>
           <Toggle
             label="תזכורת לגלולה"
@@ -88,8 +114,8 @@ export default function Settings({ user, profile, me, onClose }) {
             onChange={(v) => setPillReminder(user.uid, v)}
           />
         </div>
-        {profile?.pillReminder && !pushOn && (
-          <p className="note">כדי שהתזכורת תגיע, צריך להפעיל גם התראות במכשיר הזה.</p>
+        {(questionOn || profile?.pillReminder) && deviceOn === false && availability === 'ok' && (
+          <p className="muted small">כדי שההתראות יגיעו לטלפון הזה, צריך להדליק גם את המתג הראשי.</p>
         )}
       </section>
 

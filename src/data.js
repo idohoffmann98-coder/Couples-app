@@ -247,3 +247,7 @@ export async function deleteMemory(cid, memory) {
 export function setPillReminder(uid, on) {
   return updateDoc(doc(db, 'users', uid), { pillReminder: on, updatedAt: serverTimestamp() });
 }
+
+export function setQuestionReminders(uid, on) {
+  return updateDoc(doc(db, 'users', uid), { questionReminders: on, updatedAt: serverTimestamp() });
+}

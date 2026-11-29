@@ -74,6 +74,8 @@ async function getUser(uid) {
 let sent = 0;
 async function send(uid, title, body, tag) {
   const user = await getUser(uid);
+  // Question notifications can be turned off in the settings; the pill reminder has its own switch.
+  if ((tag === 'reveal' || tag === 'waiting') && user.questionReminders === false) return;
   const tokens = user.fcmTokens || [];
   if (!tokens.length) return;
   const res = await messaging.sendEachForMulticast({

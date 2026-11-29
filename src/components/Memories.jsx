@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { collection, limit, onSnapshot, orderBy, query } from 'firebase/firestore';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { collection, getDocs, limit, onSnapshot, orderBy, query, startAfter, where } from 'firebase/firestore';
 import { db } from '../firebase.js';
 import { addMemory, deleteMemory, getFullImage } from '../data.js';
 import { compressPhoto } from '../image.js';
@@ -7,27 +7,143 @@ import { useDocPath, useLocalState, useNow } from '../hooks.js';
 import { israelDateKey, israelWeek, formatDateKey } from '../time.js';
 import { PHOTOS_PER_WEEK, MAX_TOTAL_BYTES } from '../limits.js';
 import Sheet from './Sheet.jsx';
-import { IconGrid, IconPlus, IconTimeline, IconTrash, IconPhoto } from './Icons.jsx';
+import { IconCalendar, IconClose, IconGrid, IconPlus, IconTimeline, IconTrash, IconPhoto } from './Icons.jsx';
 
 const PAGE = 12;
 
-function useMemories(cid, count) {
-  const [items, setItems] = useState(undefined);
-  const [hasMore, setHasMore] = useState(false);
-  useEffect(
-    () =>
-      onSnapshot(
-        query(collection(db, 'couples', cid, 'memories'), orderBy('sortKey', 'desc'), limit(count + 1)),
-        (snap) => {
-          const all = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-          setHasMore(all.length > count);
-          setItems(all.slice(0, count));
-        },
-        () => setItems([]),
-      ),
-    [cid, count],
+// Memories from `anchor` (a 'YYYY-MM' month) and older, or the newest ones.
+function memoriesQuery(cid, anchor, ...extra) {
+  const parts = [];
+  if (anchor) parts.push(where('sortKey', '<', `${anchor}-99`));
+  return query(collection(db, 'couples', cid, 'memories'), ...parts, orderBy('sortKey', 'desc'), ...extra);
+}
+
+// The first page is live (new memories appear right away). Older pages are
+// loaded once each, as the list is scrolled, so nothing is downloaded twice.
+function useMemories(cid, anchor) {
+  const [state, setState] = useState({ key: null, byId: new Map(), cursor: null, done: false, ready: false });
+  const loading = useRef(false);
+  const key = `${cid}|${anchor || ''}`;
+
+  useEffect(() => {
+    setState({ key, byId: new Map(), cursor: null, done: false, ready: false });
+    return onSnapshot(
+      memoriesQuery(cid, anchor, limit(PAGE)),
+      (snap) =>
+        setState((prev) => {
+          const byId = new Map(prev.key === key ? prev.byId : []);
+          snap.docs.forEach((d) => byId.set(d.id, { id: d.id, ...d.data() }));
+          const cursor = prev.key === key && prev.cursor ? prev.cursor : snap.docs[snap.docs.length - 1] || null;
+          const done = prev.key === key && prev.cursor ? prev.done : snap.docs.length < PAGE;
+          return { key, byId, cursor, done, ready: true };
+        }),
+      () => setState({ key, byId: new Map(), cursor: null, done: true, ready: true }),
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cid, anchor]);
+
+  const current = state.key === key ? state : null;
+
+  const loadMore = useCallback(async () => {
+    if (!current || !current.ready || current.done || !current.cursor || loading.current) return;
+    loading.current = true;
+    try {
+      const snap = await getDocs(memoriesQuery(cid, anchor, startAfter(current.cursor), limit(PAGE)));
+      setState((prev) => {
+        if (prev.key !== key) return prev;
+        const byId = new Map(prev.byId);
+        snap.docs.forEach((d) => byId.set(d.id, { id: d.id, ...d.data() }));
+        return {
+          ...prev,
+          byId,
+          cursor: snap.docs[snap.docs.length - 1] || prev.cursor,
+          done: snap.docs.length < PAGE,
+        };
+      });
+    } finally {
+      loading.current = false;
+    }
+  }, [cid, anchor, key, current]);
+
+  const removeLocal = useCallback(
+    (id) =>
+      setState((prev) => {
+        const byId = new Map(prev.byId);
+        byId.delete(id);
+        return { ...prev, byId };
+      }),
+    [],
   );
-  return { items, hasMore };
+
+  const items = current?.ready
+    ? Array.from(current.byId.values()).sort((a, b) => (a.sortKey < b.sortKey ? 1 : -1))
+    : undefined;
+  return { items, hasMore: !!current && current.ready && !current.done, loadMore, removeLocal };
+}
+
+// Calls `onVisible` when the element scrolls near the screen.
+function useInfiniteScroll(onVisible, enabled) {
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!enabled || !ref.current) return undefined;
+    const io = new IntersectionObserver((entries) => entries[0].isIntersecting && onVisible(), {
+      rootMargin: '700px 0px',
+    });
+    io.observe(ref.current);
+    return () => io.disconnect();
+  }, [onVisible, enabled]);
+  return ref;
+}
+
+const MONTHS = ['ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני', 'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר'];
+
+function MonthPicker({ cid, anchor, onPick, onClose }) {
+  const [oldest, setOldest] = useState(undefined);
+  useEffect(() => {
+    getDocs(query(collection(db, 'couples', cid, 'memories'), orderBy('sortKey', 'asc'), limit(1)))
+      .then((snap) => setOldest(snap.docs[0]?.data().date.slice(0, 7) || null))
+      .catch(() => setOldest(null));
+  }, [cid]);
+
+  const nowKey = israelDateKey().slice(0, 7);
+  const first = oldest || nowKey;
+  const years = [];
+  for (let y = Number(nowKey.slice(0, 4)); y >= Number(first.slice(0, 4)); y--) years.push(y);
+
+  return (
+    <Sheet title="מעבר לחודש" onClose={onClose}>
+      <button className={anchor ? 'btn ghost wide' : 'btn primary wide'} onClick={() => onPick(null)}>
+        הכי חדשים
+      </button>
+      {oldest === undefined ? (
+        <div className="center-pad">
+          <div className="loader" aria-label="טוען" />
+        </div>
+      ) : (
+        years.map((y) => (
+          <section key={y} className="month-year">
+            <h3>{y}</h3>
+            <div className="month-grid">
+              {MONTHS.map((name, i) => {
+                const k = `${y}-${String(i + 1).padStart(2, '0')}`;
+                const inRange = k >= first && k <= nowKey;
+                return (
+                  <button
+                    key={k}
+                    className={k === anchor ? 'month active' : 'month'}
+                    disabled={!inRange}
+                    onClick={() => onPick(k)}
+                  >
+                    {name}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        ))
+      )}
+    </Sheet>
+  );
 }
 
 function AddMemory({ cid, me, weekLeft, onClose }) {
@@ -107,7 +223,7 @@ function AddMemory({ cid, me, weekLeft, onClose }) {
   );
 }
 
-function Lightbox({ cid, memory, me, partner, onClose }) {
+function Lightbox({ cid, memory, me, partner, onDeleted, onClose }) {
   const [full, setFull] = useState(null);
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -134,6 +250,7 @@ function Lightbox({ cid, memory, me, partner, onClose }) {
                 setBusy(true);
                 try {
                   await deleteMemory(cid, memory);
+                  onDeleted();
                   onClose();
                 } finally {
                   setBusy(false);
@@ -208,10 +325,12 @@ function Timeline({ items, onOpen }) {
 export default function Memories({ cid, me, partner }) {
   const now = useNow(60000);
   const [view, setView] = useLocalState('memoriesView', 'polaroid');
-  const [count, setCount] = useState(PAGE);
+  const [anchor, setAnchor] = useState(null);
+  const [picking, setPicking] = useState(false);
   const [adding, setAdding] = useState(false);
   const [open, setOpen] = useState(null);
-  const { items, hasMore } = useMemories(cid, count);
+  const { items, hasMore, loadMore, removeLocal } = useMemories(cid, anchor);
+  const sentinel = useInfiniteScroll(loadMore, hasMore);
   const total = useDocPath(`couples/${cid}/usage/total`);
   const week = useDocPath(`couples/${cid}/usage/${israelWeek(now)}`);
 
@@ -244,6 +363,19 @@ export default function Memories({ cid, me, partner }) {
         </div>
       </div>
 
+      <div className="row between">
+        <button className="chip-btn" onClick={() => setPicking(true)}>
+          <IconCalendar size={18} />
+          <span>{anchor ? `${MONTHS[Number(anchor.slice(5)) - 1]} ${anchor.slice(0, 4)} ואחורה` : 'מעבר לחודש'}</span>
+        </button>
+        {anchor && (
+          <button className="chip-btn subtle" onClick={() => setAnchor(null)}>
+            <IconClose size={16} />
+            <span>הכי חדשים</span>
+          </button>
+        )}
+      </div>
+
       <div className="quota">
         <div className="quota-line">
           <span>השבוע: {weekUsed} מתוך {PHOTOS_PER_WEEK} תמונות</span>
@@ -267,8 +399,14 @@ export default function Memories({ cid, me, partner }) {
         </div>
       ) : items.length === 0 ? (
         <div className="empty">
-          <p>עוד אין זיכרונות.</p>
-          <p className="muted">התמונה הראשונה מהסופ״ש הבא תתחיל את היומן.</p>
+          {anchor ? (
+            <p>אין זיכרונות מהחודש הזה ולפניו.</p>
+          ) : (
+            <>
+              <p>עוד אין זיכרונות.</p>
+              <p className="muted">התמונה הראשונה מהסופ״ש הבא תתחיל את היומן.</p>
+            </>
+          )}
         </div>
       ) : view === 'polaroid' ? (
         <Polaroids items={items} onOpen={setOpen} />
@@ -277,9 +415,9 @@ export default function Memories({ cid, me, partner }) {
       )}
 
       {hasMore && (
-        <button className="btn ghost wide" onClick={() => setCount((c) => c + PAGE)}>
-          עוד זיכרונות
-        </button>
+        <div ref={sentinel} className="center-pad small-pad">
+          <div className="loader" aria-label="טוען עוד" />
+        </div>
       )}
 
       <button className="fab" onClick={() => setAdding(true)} disabled={!canAdd} aria-label="הוספת זיכרון">
@@ -287,7 +425,28 @@ export default function Memories({ cid, me, partner }) {
       </button>
 
       {adding && <AddMemory cid={cid} me={me} weekLeft={weekLeft} onClose={() => setAdding(false)} />}
-      {open && <Lightbox cid={cid} memory={open} me={me} partner={partner} onClose={() => setOpen(null)} />}
+      {open && (
+        <Lightbox
+          cid={cid}
+          memory={open}
+          me={me}
+          partner={partner}
+          onDeleted={() => removeLocal(open.id)}
+          onClose={() => setOpen(null)}
+        />
+      )}
+      {picking && (
+        <MonthPicker
+          cid={cid}
+          anchor={anchor}
+          onPick={(k) => {
+            setAnchor(k);
+            setPicking(false);
+            window.scrollTo({ top: 0 });
+          }}
+          onClose={() => setPicking(false)}
+        />
+      )}
     </div>
   );
 }

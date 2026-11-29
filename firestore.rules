@@ -1,7 +1,7 @@
 rules_version = '2';
 
 // Data model
-//   users/{uid}                                     -> { coupleId, name, photo, fcmTokens, pillReminder, updatedAt }
+//   users/{uid}                                     -> { coupleId, name, photo, fcmTokens, pillReminder, questionReminders, updatedAt }
 //   invites/{code}                                  -> { coupleId, createdBy, createdAt }
 //   couples/{cid}                                   -> { members: [uid, uid], createdBy, inviteCode, names: {uid: name}, createdAt }
 //   couples/{cid}/rounds/{n}                        -> { n, question, source, bankIndex?, customId?, bankNext, openedAt, answered: [uid...], completedAt? }
@@ -78,11 +78,12 @@ service cloud.firestore {
       allow read: if signedIn() && me() == userId;
 
       allow create, update: if signedIn() && me() == userId
-        && request.resource.data.keys().hasOnly(['coupleId', 'name', 'photo', 'fcmTokens', 'pillReminder', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['coupleId', 'name', 'photo', 'fcmTokens', 'pillReminder', 'questionReminders', 'updatedAt'])
         && validName(request.resource.data.get('name', ''))
         && (!('fcmTokens' in request.resource.data)
             || (request.resource.data.fcmTokens is list && request.resource.data.fcmTokens.size() <= 10))
         && (!('pillReminder' in request.resource.data) || request.resource.data.pillReminder is bool)
+        && (!('questionReminders' in request.resource.data) || request.resource.data.questionReminders is bool)
         && (
           request.resource.data.get('coupleId', null) == null
           || (resource != null && resource.data.get('coupleId', null) == request.resource.data.coupleId)
