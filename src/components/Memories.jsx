@@ -3,6 +3,7 @@ import { collection, getDocs, limit, onSnapshot, orderBy, query, startAfter, whe
 import { db } from '../firebase.js';
 import { addMemory, deleteMemory, getFullImage } from '../data.js';
 import { compressPhoto } from '../image.js';
+import { photoTakenDate } from '../exif.js';
 import { useDocPath, useLocalState, useNow } from '../hooks.js';
 import { israelDateKey, israelWeek, formatDateKey } from '../time.js';
 import { PHOTOS_PER_WEEK, MAX_TOTAL_BYTES } from '../limits.js';
@@ -146,78 +147,158 @@ function MonthPicker({ cid, anchor, onPick, onClose }) {
   );
 }
 
-function AddMemory({ cid, me, weekLeft, onClose }) {
-  const [file, setFile] = useState(null);
-  const [preview, setPreview] = useState('');
-  const [text, setText] = useState('');
-  const [date, setDate] = useState(israelDateKey());
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const input = useRef(null);
+let nextKey = 0;
 
-  useEffect(() => {
-    if (!file) return undefined;
-    const url = URL.createObjectURL(file);
-    setPreview(url);
-    return () => URL.revokeObjectURL(url);
-  }, [file]);
+// Pick several photos at once. Each gets its own words and a date, which
+// defaults to the day the photo was taken (from the photo's EXIF data).
+function AddMemory({ cid, me, weekLeft, onClose }) {
+  const [items, setItems] = useState([]); // { key, file, url, text, date, fromPhoto }
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [error, setError] = useState('');
+  const [note, setNote] = useState('');
+  const input = useRef(null);
+  const today = israelDateKey();
+
+  useEffect(() => () => items.forEach((it) => URL.revokeObjectURL(it.url)), []); // eslint-disable-line
+
+  const addFiles = async (fileList) => {
+    const files = Array.from(fileList || []).filter((f) => f.type.startsWith('image/') || !f.type);
+    const room = Math.max(0, weekLeft - items.length);
+    const accepted = files.slice(0, room);
+    setNote(
+      files.length > room
+        ? `אפשר להעלות השבוע עוד ${weekLeft} ${weekLeft === 1 ? 'תמונה' : 'תמונות'}, אז נכנסו רק ${accepted.length} מתוך ${files.length}.`
+        : '',
+    );
+    const added = await Promise.all(
+      accepted.map(async (file) => {
+        const taken = await photoTakenDate(file);
+        let date = taken;
+        // No date inside the photo: use the file date, unless it is just "now".
+        if (!date && file.lastModified && Date.now() - file.lastModified > 60 * 60 * 1000) {
+          date = israelDateKey(new Date(file.lastModified));
+        }
+        if (!date || date > today) date = today;
+        return { key: ++nextKey, file, url: URL.createObjectURL(file), text: '', date, fromPhoto: !!taken };
+      }),
+    );
+    setItems((prev) => [...prev, ...added]);
+  };
+
+  const update = (key, patch) => setItems((prev) => prev.map((it) => (it.key === key ? { ...it, ...patch } : it)));
+  const remove = (key) =>
+    setItems((prev) => {
+      const it = prev.find((x) => x.key === key);
+      if (it) URL.revokeObjectURL(it.url);
+      return prev.filter((x) => x.key !== key);
+    });
 
   const save = async () => {
-    if (!file) return;
     setBusy(true);
     setError('');
+    setProgress(0);
+    let done = 0;
     try {
-      const photo = await compressPhoto(file);
-      await addMemory(cid, me.uid, { ...photo, text, date });
+      for (const it of items) {
+        const photo = await compressPhoto(it.file);
+        await addMemory(cid, me.uid, { ...photo, text: it.text, date: it.date });
+        done++;
+        setProgress(done);
+        remove(it.key);
+      }
       onClose();
     } catch (e) {
-      if (e.message === 'bad-image') setError('לא הצלחתי לקרוא את התמונה. אפשר לנסות תמונה אחרת.');
-      else if (e.code === 'permission-denied') setError('הגעתם למכסת התמונות. אפשר להוסיף שוב בשבוע הבא.');
-      else setError('ההעלאה לא הצליחה. כדאי לבדוק את החיבור ולנסות שוב.');
+      const saved = done ? `${done} ${done === 1 ? 'תמונה נשמרה' : 'תמונות נשמרו'}. ` : '';
+      if (e.message === 'bad-image') setError(`${saved}לא הצלחתי לקרוא את אחת התמונות. אפשר להסיר אותה ולנסות שוב.`);
+      else if (e.code === 'permission-denied') setError(`${saved}הגעתם למכסת התמונות של השבוע.`);
+      else setError(`${saved}ההעלאה נעצרה. כדאי לבדוק את החיבור ולנסות שוב.`);
     } finally {
       setBusy(false);
     }
   };
 
+  const total = items.length + progress;
+
   return (
-    <Sheet title="זיכרון חדש" onClose={onClose}>
+    <Sheet title="זיכרונות חדשים" onClose={busy ? () => {} : onClose}>
       <input
         ref={input}
         type="file"
         accept="image/*"
+        multiple
         hidden
-        onChange={(e) => e.target.files?.[0] && setFile(e.target.files[0])}
+        onChange={(e) => {
+          addFiles(e.target.files);
+          e.target.value = '';
+        }}
       />
-      <button className="photo-pick" onClick={() => input.current?.click()} type="button">
-        {preview ? (
-          <img src={preview} alt="" />
-        ) : (
+
+      {items.length === 0 && !busy ? (
+        <button className="photo-pick" onClick={() => input.current?.click()} type="button" disabled={weekLeft === 0}>
           <span>
             <IconPhoto size={32} />
-            <span>בחירת תמונה</span>
+            <span>בחירת תמונות</span>
+            <span className="muted small">אפשר לבחור כמה ביחד</span>
           </span>
-        )}
-      </button>
-      <label className="field">
-        <span>כמה מילים</span>
-        <textarea
-          rows={2}
-          maxLength={500}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          placeholder="מה קרה פה?"
-        />
-      </label>
-      <label className="field">
-        <span>תאריך</span>
-        <input type="date" value={date} max={israelDateKey()} onChange={(e) => e.target.value && setDate(e.target.value)} />
-      </label>
+        </button>
+      ) : (
+        <div className="upload-list">
+          {items.map((it) => (
+            <div key={it.key} className="upload-item">
+              <img src={it.url} alt="" />
+              <div className="upload-fields">
+                <textarea
+                  rows={2}
+                  maxLength={500}
+                  value={it.text}
+                  disabled={busy}
+                  onChange={(e) => update(it.key, { text: e.target.value })}
+                  placeholder="כמה מילים (לא חובה)"
+                />
+                <label className="upload-date">
+                  <input
+                    type="date"
+                    value={it.date}
+                    max={today}
+                    disabled={busy}
+                    onChange={(e) => e.target.value && update(it.key, { date: e.target.value, fromPhoto: false })}
+                  />
+                  {it.fromPhoto && <span className="muted small">לפי יום הצילום</span>}
+                </label>
+              </div>
+              {!busy && (
+                <button className="icon-btn small" onClick={() => remove(it.key)} aria-label="הסרה">
+                  <IconClose size={18} />
+                </button>
+              )}
+            </div>
+          ))}
+          {!busy && items.length < weekLeft && (
+            <button className="btn ghost wide" onClick={() => input.current?.click()} type="button">
+              <IconPlus size={18} />
+              <span>עוד תמונות</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {note && <p className="note">{note}</p>}
       <p className="muted small">
-        התמונה מכווצת לפני ההעלאה. נשארו השבוע {weekLeft} מתוך {PHOTOS_PER_WEEK}.
+        התמונות מכווצות לפני ההעלאה. נשארו השבוע {Math.max(0, weekLeft - progress)} מתוך {PHOTOS_PER_WEEK}.
       </p>
       {error && <p className="error">{error}</p>}
-      <button className="btn primary wide" onClick={save} disabled={!file || busy}>
-        {busy ? 'מעלה...' : 'שמירה'}
+      {busy && (
+        <div className="bar">
+          <div className="bar-fill" style={{ width: `${total ? (progress / total) * 100 : 0}%` }} />
+        </div>
+      )}
+      <button className="btn primary wide" onClick={save} disabled={!items.length || busy}>
+        {busy
+          ? `מעלה ${Math.min(progress + 1, total)} מתוך ${total}...`
+          : items.length > 1
+            ? `שמירת ${items.length} זיכרונות`
+            : 'שמירה'}
       </button>
     </Sheet>
   );
