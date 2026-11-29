@@ -1,5 +1,5 @@
 // Service worker: offline app shell + push notifications.
-const CACHE = 'beynenu-v3';
+const CACHE = 'beynenu-v4';
 const SHELL = ['/', '/manifest.webmanifest', '/icons/favicon-64-v2.png', '/icons/icon-192-v2.png'];
 
 self.addEventListener('install', (event) => {
@@ -23,8 +23,9 @@ self.addEventListener('fetch', (event) => {
 
   // Pages: network first, cached shell when offline.
   if (req.mode === 'navigate') {
+    // Always ask the server for the newest page, so updates show up right away.
     event.respondWith(
-      fetch(req)
+      fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' })
         .then((res) => {
           const copy = res.clone();
           caches.open(CACHE).then((c) => c.put('/', copy));

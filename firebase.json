@@ -18,7 +18,7 @@
     ],
     "headers": [
       {
-        "source": "/sw.js",
+        "source": "**",
         "headers": [
           {
             "key": "Cache-Control",
@@ -32,6 +32,15 @@
           {
             "key": "Cache-Control",
             "value": "public, max-age=31536000, immutable"
+          }
+        ]
+      },
+      {
+        "source": "/icons/**",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "public, max-age=86400"
           }
         ]
       }
